@@ -1,0 +1,51 @@
+<cycles>
+<camera width="640" height="400" />
+<transform translate="0 1.7 -9.5"><camera type="perspective" fov="0.7" /></transform>
+<film exposure="0.8" />
+<pass type="depth" />
+<pass type="normal" />
+<pass type="diffuse_color" />
+<integrator max_bounce="8" max_diffuse_bounce="4" max_glossy_bounce="4"
+  use_adaptive_sampling="1" adaptive_threshold="0.01" adaptive_min_samples="16"
+  use_light_tree="1" use_denoise="1" denoiser_type="openimagedenoise"
+  denoise_start_sample="8" />
+<background>
+  <sky_texture name="sky" sky_type="multiple_scattering" sun_elevation="0.9" sun_rotation="3.4" />
+  <background name="bg" strength="1.0" />
+  <connect from="sky color" to="bg color" />
+  <connect from="bg background" to="output surface" />
+</background>
+<shader name="wall">
+  <texture_coordinate name="tc" />
+  <checker_texture name="tex" color1="0.71, 0.39, 0.30" color2="0.55, 0.28, 0.20" scale="6.0" />
+  <principled_bsdf name="bsdf" roughness="0.85" />
+  <connect from="tc uv" to="tex vector" />
+  <connect from="tex color" to="bsdf base_color" />
+  <connect from="bsdf bsdf" to="output surface" />
+</shader>
+<shader name="roof">
+  <principled_bsdf name="bsdf" base_color="0.25, 0.16, 0.12" roughness="0.9" />
+  <connect from="bsdf bsdf" to="output surface" />
+</shader>
+<shader name="glass">
+  <principled_bsdf name="bsdf" base_color="0.6, 0.75, 0.85" roughness="0.05" metallic="0.9" />
+  <connect from="bsdf bsdf" to="output surface" />
+</shader>
+<shader name="ground">
+  <principled_bsdf name="bsdf" base_color="0.35, 0.42, 0.3" roughness="1.0" />
+  <connect from="bsdf bsdf" to="output surface" />
+</shader>
+<shader name="sunshader">
+  <emission name="emit" strength="3.0" color="1, 0.95, 0.85" />
+  <connect from="emit emission" to="output surface" />
+</shader>
+<transform rotate="-127 1 0.15 0">
+  <state shader="sunshader"><light light_type="sun" angle="0.01" /></state>
+</transform>
+<state shader="ground"><mesh P="-15.0 -0.05 -15.0  15.0 -0.05 -15.0  15.0 0.05 -15.0  -15.0 0.05 -15.0  -15.0 -0.05 15.0  15.0 -0.05 15.0  15.0 0.05 15.0  -15.0 0.05 15.0" nverts="4 4 4 4 4 4" verts="3 2 1 0 6 7 4 5 7 3 0 4 2 6 5 1 7 6 2 3 0 1 5 4" UV="0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2" /></state>
+<state shader="wall"><mesh P="-2.0 0 -1.5  2.0 0 -1.5  2.0 2.6 -1.5  -2.0 2.6 -1.5  -2.0 0 1.5  2.0 0 1.5  2.0 2.6 1.5  -2.0 2.6 1.5" nverts="4 4 4 4 4 4" verts="3 2 1 0 6 7 4 5 7 3 0 4 2 6 5 1 7 6 2 3 0 1 5 4" UV="0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2" /></state>
+<state shader="roof"><mesh P="-2.3 2.6 -1.8  2.3 2.6 -1.8  0 4.0 -1.8  -2.3 2.6 1.8  2.3 2.6 1.8  0 4.0 1.8" nverts="3 3 4 4 4" verts="2 1 0 5 3 4 2 5 4 1 5 2 0 3 0 1 4 3" UV="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0" /></state>
+<state shader="glass"><mesh P="-1.55 1.1 -1.55  -0.6500000000000001 1.1 -1.55  -0.6500000000000001 2.1 -1.55  -1.55 2.1 -1.55  -1.55 1.1 -1.49  -0.6500000000000001 1.1 -1.49  -0.6500000000000001 2.1 -1.49  -1.55 2.1 -1.49" nverts="4 4 4 4 4 4" verts="3 2 1 0 6 7 4 5 7 3 0 4 2 6 5 1 7 6 2 3 0 1 5 4" UV="0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2" /></state>
+<state shader="glass"><mesh P="0.6500000000000001 1.1 -1.55  1.55 1.1 -1.55  1.55 2.1 -1.55  0.6500000000000001 2.1 -1.55  0.6500000000000001 1.1 -1.49  1.55 1.1 -1.49  1.55 2.1 -1.49  0.6500000000000001 2.1 -1.49" nverts="4 4 4 4 4 4" verts="3 2 1 0 6 7 4 5 7 3 0 4 2 6 5 1 7 6 2 3 0 1 5 4" UV="0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2" /></state>
+<state shader="roof"><mesh P="-0.4 0 -1.55  0.4 0 -1.55  0.4 1.9 -1.55  -0.4 1.9 -1.55  -0.4 0 -1.49  0.4 0 -1.49  0.4 1.9 -1.49  -0.4 1.9 -1.49" nverts="4 4 4 4 4 4" verts="3 2 1 0 6 7 4 5 7 3 0 4 2 6 5 1 7 6 2 3 0 1 5 4" UV="0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2 0 0 2 0 2 2 0 2" /></state>
+</cycles>
