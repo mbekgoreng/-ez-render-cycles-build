@@ -1,0 +1,273 @@
+diff --git a/src/app/cycles_standalone.cpp b/src/app/cycles_standalone.cpp
+index 5f3de84..2294c2f 100644
+--- a/src/app/cycles_standalone.cpp
++++ b/src/app/cycles_standalone.cpp
+@@ -139,11 +139,6 @@ static void session_init()
+   }
+ #endif
+ 
+-  if (!options.output_filepath.empty()) {
+-    options.session->set_output_driver(make_unique<OIIOOutputDriver>(
+-        options.output_filepath, options.output_pass, session_print));
+-  }
+-
+   if (options.session_params.background && !options.quiet) {
+     options.session->progress.set_update_callback([] { session_print_status(); });
+   }
+@@ -161,6 +156,46 @@ static void session_init()
+   pass->set_name(ustring(options.output_pass.c_str()));
+   pass->set_type(PASS_COMBINED);
+ 
++  /* Collect extra data passes requested in the scene (e.g. via <pass>
++   * elements in XML) so the output driver writes them to separate files
++   * next to the main output. */
++  vector<OIIOOutputDriver::PassFile> pass_files;
++  for (const Pass *scene_pass : options.scene->passes) {
++    if (scene_pass->get_mode() != PassMode::NOISY || scene_pass->get_name().empty()) {
++      continue;
++    }
++
++    OIIOOutputDriver::PassFile pass_file;
++    pass_file.pass_name = scene_pass->get_name().string();
++
++    switch (scene_pass->get_type()) {
++      case PASS_DEPTH:
++        pass_file.suffix = "_depth";
++        pass_file.num_channels = 1;
++        pass_file.channel_names = {"Z"};
++        break;
++      case PASS_NORMAL:
++        pass_file.suffix = "_normal";
++        pass_file.num_channels = 3;
++        pass_file.channel_names = {"R", "G", "B"};
++        break;
++      case PASS_DIFFUSE_COLOR:
++        pass_file.suffix = "_albedo";
++        pass_file.num_channels = 3;
++        pass_file.channel_names = {"R", "G", "B"};
++        break;
++      default:
++        continue;
++    }
++
++    pass_files.push_back(pass_file);
++  }
++
++  if (!options.output_filepath.empty()) {
++    options.session->set_output_driver(make_unique<OIIOOutputDriver>(
++        options.output_filepath, options.output_pass, pass_files, session_print));
++  }
++
+   options.session->reset(options.session_params, session_buffer_params());
+   options.session->start();
+ }
+diff --git a/src/app/cycles_xml.cpp b/src/app/cycles_xml.cpp
+index b50d7fd..7ef765c 100644
+--- a/src/app/cycles_xml.cpp
++++ b/src/app/cycles_xml.cpp
+@@ -15,6 +15,7 @@
+ #include "scene/mesh.h"
+ #include "scene/object.h"
+ #include "scene/osl.h"
++#include "scene/pass.h"
+ #include "scene/scene.h"
+ #include "scene/shader.h"
+ #include "scene/shader_graph.h"
+@@ -780,6 +781,27 @@ static void xml_read_object(XMLReadState &state, const xml_node node)
+   xml_read_node(state, object, node);
+ }
+ 
++/* Pass */
++
++static void xml_read_pass(XMLReadState &state, const xml_node node)
++{
++  Pass *pass = state.scene->create_node<Pass>();
++
++  xml_read_node(state, pass, node);
++
++  /* Passes are read back by name, so give unnamed passes their type name
++   * (e.g. <pass type="depth"/> becomes the "depth" pass). */
++  if (pass->get_name().empty()) {
++    pass->set_name(ustring(pass_type_as_string(pass->get_type())));
++  }
++
++  /* Default to the noisy pass; denoised variants are added automatically
++   * for passes which support denoising. */
++  if (!node.attribute("mode")) {
++    pass->set_mode(PassMode::NOISY);
++  }
++}
++
+ /* Scene */
+ 
+ static void xml_read_include(XMLReadState &state, const string &src);
+@@ -833,6 +855,9 @@ static void xml_read_scene(XMLReadState &state, const xml_node scene_node)
+       xml_read_object(substate, node);
+       xml_read_scene(substate, node);
+     }
++    else if (string_iequals(node.name(), "pass")) {
++      xml_read_pass(state, node);
++    }
+     else {
+       LOG_ERROR << "Unknown node \"" << node.name() << "\"";
+     }
+diff --git a/src/app/oiio_output_driver.cpp b/src/app/oiio_output_driver.cpp
+index f6f5548..a1b6f16 100644
+--- a/src/app/oiio_output_driver.cpp
++++ b/src/app/oiio_output_driver.cpp
+@@ -15,8 +15,9 @@ CCL_NAMESPACE_BEGIN
+ 
+ OIIOOutputDriver::OIIOOutputDriver(const string_view filepath,
+                                    const string_view pass,
++                                   vector<PassFile> pass_files,
+                                    LogFunction log)
+-    : filepath_(filepath), pass_(pass), log_(log)
++    : filepath_(filepath), pass_(pass), pass_files_(std::move(pass_files)), log_(log)
+ {
+ }
+ 
+@@ -29,9 +30,41 @@ void OIIOOutputDriver::write_render_tile(const Tile &tile)
+     return;
+   }
+ 
+-  log_(string_printf("Writing image %s", filepath_.c_str()));
++  write_pass_file(tile, filepath_, pass_, 4, {}, true);
+ 
+-  unique_ptr<ImageOutput> image_output(ImageOutput::create(filepath_));
++  for (const PassFile &pass_file : pass_files_) {
++    write_pass_file(tile,
++                    pass_filepath(pass_file.suffix),
++                    pass_file.pass_name,
++                    pass_file.num_channels,
++                    pass_file.channel_names,
++                    false);
++  }
++}
++
++string OIIOOutputDriver::pass_filepath(const string &suffix) const
++{
++  const size_t separator = filepath_.find_last_of("/\\");
++  const size_t dot = filepath_.find_last_of('.');
++
++  string stem = filepath_;
++  if (dot != string::npos && (separator == string::npos || dot > separator)) {
++    stem = filepath_.substr(0, dot);
++  }
++
++  return stem + suffix + ".exr";
++}
++
++void OIIOOutputDriver::write_pass_file(const Tile &tile,
++                                       const string &filepath,
++                                       const string &pass_name,
++                                       const int num_channels,
++                                       const vector<string> &channel_names,
++                                       const bool apply_gamma)
++{
++  log_(string_printf("Writing image %s", filepath.c_str()));
++
++  unique_ptr<ImageOutput> image_output(ImageOutput::create(filepath));
+   if (image_output == nullptr) {
+     log_("Failed to create image file");
+     return;
+@@ -40,32 +73,41 @@ void OIIOOutputDriver::write_render_tile(const Tile &tile)
+   const int width = tile.size.x;
+   const int height = tile.size.y;
+ 
+-  const ImageSpec spec(width, height, 4, TypeDesc::FLOAT);
+-  if (!image_output->open(filepath_, spec)) {
++  ImageSpec spec(width, height, num_channels, TypeDesc::FLOAT);
++  if (!channel_names.empty()) {
++    spec.channelnames.assign(channel_names.begin(), channel_names.end());
++  }
++  if (!image_output->open(filepath, spec)) {
+     log_("Failed to create image file");
+     return;
+   }
+ 
+-  vector<float> pixels(width * height * 4);
+-  if (!tile.get_pass_pixels(pass_, 4, pixels.data())) {
++  vector<float> pixels(width * height * num_channels);
++  if (!tile.get_pass_pixels(pass_name, num_channels, pixels.data())) {
+     log_("Failed to read render pass pixels");
+     return;
+   }
+ 
+   /* Manipulate offset and stride to convert from bottom-up to top-down convention. */
+   OIIO::ImageBuf image_buffer(spec,
+-                              pixels.data() + (height - 1) * width * 4,
++                              pixels.data() + (height - 1) * width * num_channels,
+                               AutoStride,
+-                              -width * 4 * sizeof(float),
++                              -width * num_channels * sizeof(float),
+                               AutoStride);
+ 
+   /* Apply gamma correction for (some) non-linear file formats.
+-   * TODO: use OpenColorIO view transform if available. */
+-  if (ColorSpaceManager::detect_known_colorspace(
++   * TODO: use OpenColorIO view transform if available.
++   * Data passes are linear and never gamma corrected. */
++  if (apply_gamma &&
++      ColorSpaceManager::detect_known_colorspace(
+           u_colorspace_auto, "", image_output->format_name(), true) == u_colorspace_srgb)
+   {
+     const float g = 1.0f / 2.2f;
+-    OIIO::ImageBufAlgo::pow(image_buffer, image_buffer, {g, g, g, 1.0f});
++    vector<float> pow_values(num_channels, g);
++    if (num_channels == 4) {
++      pow_values[3] = 1.0f;
++    }
++    OIIO::ImageBufAlgo::pow(image_buffer, image_buffer, pow_values);
+   }
+ 
+   /* Write to disk and close */
+diff --git a/src/app/oiio_output_driver.h b/src/app/oiio_output_driver.h
+index 311b8d0..d367bbb 100644
+--- a/src/app/oiio_output_driver.h
++++ b/src/app/oiio_output_driver.h
+@@ -7,6 +7,7 @@
+ #include "session/output_driver.h"
+ 
+ #include "util/string.h"
++#include "util/vector.h"
+ 
+ CCL_NAMESPACE_BEGIN
+ 
+@@ -14,14 +15,36 @@ class OIIOOutputDriver : public OutputDriver {
+  public:
+   using LogFunction = std::function<void(const string &)>;
+ 
+-  OIIOOutputDriver(const string_view filepath, const string_view pass, LogFunction log);
++  /* Extra render pass written to its own file next to the main output,
++   * named <output stem><suffix>.exr. */
++  struct PassFile {
++    string pass_name;
++    string suffix;
++    int num_channels = 0;
++    vector<string> channel_names;
++  };
++
++  OIIOOutputDriver(const string_view filepath,
++                   const string_view pass,
++                   vector<PassFile> pass_files,
++                   LogFunction log);
+   ~OIIOOutputDriver() override;
+ 
+   void write_render_tile(const Tile &tile) override;
+ 
+  protected:
++  void write_pass_file(const Tile &tile,
++                       const string &filepath,
++                       const string &pass_name,
++                       const int num_channels,
++                       const vector<string> &channel_names,
++                       const bool apply_gamma);
++
++  string pass_filepath(const string &suffix) const;
++
+   string filepath_;
+   string pass_;
++  vector<PassFile> pass_files_;
+   LogFunction log_;
+ };
+ 
